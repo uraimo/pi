@@ -98,8 +98,9 @@ extension OnScreen {
 				for left in window.sheets { window.endSheet(left, returnCode: .abort) }
 				window.orderOut(nil)
 			}
-			let page = WebPage(dialogPresenter: dialogs)
-			for try await _ in page.load(html: "<p>Dialogs</p>") {}
+			let page = WKWebView(frame: .zero, configuration: WKWebViewConfiguration())
+			page.uiDelegate = dialogs
+			try await page.loadHTMLAndWait("<p>Dialogs</p>")
 			var results: [String?] = []
 			Task { results.append(try? await page.callJavaScript(answer.script) as? String) }
 			try await until("the dialog on the window") { window.sheets.count == 1 }

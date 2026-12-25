@@ -1,3 +1,7 @@
+
+> (!) This fork supports MacOS 15 backporting the navigation and using a WKWebView for my own use.
+
+
 <p align="center">
   <a href="https://pi.dev">
     <img alt="pi logo" src="https://pi.dev/logo-auto.svg" width="128">

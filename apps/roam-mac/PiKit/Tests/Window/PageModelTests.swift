@@ -804,9 +804,9 @@ import Testing
 					window.view.loads.last == "load /cut" || fallback(window) != nil
 				}
 			}
-			let fallback = try #require(fallback(window))
-			#expect(fallback.reason == .unreachable && fallback.document && fallback.navigation == nil)
-			#expect(fallback.latestHello.map { $0 > answered } == true, "\(fallback)")
+			let state = try #require(fallback(window))
+			#expect(state.reason == .unreachable && state.document && state.navigation == nil)
+			#expect(state.latestHello.map { $0 > answered } == true, "\(state)")
 			#expect(window.state.offersShowAnyway)
 			window.model.showAnyway()
 			#expect(window.state.isShown && !window.model.machine.recovered)
@@ -927,14 +927,14 @@ import Testing
 			try await until("the retry's hello runs") { window.page.messages.count { $0.isHello } >= 3 }
 			window.page.failRun()
 			try await until("the fallback") { window.state.trouble == .notReady }
-			let fallback = try #require(fallback(window))
-			#expect(fallback.document && fallback.navigation == nil && fallback.retry == .clear, "\(fallback)")
-			#expect(fallback.latestHello.map { $0 > answered } == true, "\(fallback)")
+			let state = try #require(fallback(window))
+			#expect(state.document && state.navigation == nil && state.retry == .clear, "\(state)")
+			#expect(state.latestHello.map { $0 > answered } == true, "\(state)")
 			#expect(!window.model.machine.recovered, "no recovery spent")
 			window.model.showAnyway()
 			#expect(
 				window.state
-					== .shown(.init(origin: window.pi.origin, bridge: .silent(latestHello: fallback.latestHello))))
+					== .shown(.init(origin: window.pi.origin, bridge: .silent(latestHello: state.latestHello))))
 		}
 	}
 

@@ -1,17 +1,10 @@
 // The app's downloads: one list for every window, as Safari's, newest first (owner, 2026-12-16), saved into the
 // person's Downloads folder without asking where (Safari's default).
 //
-// - Taking them: SwiftUI's `WebPage` offers no download API (the macOS 27.2 SDK), and its own navigation delegate
-//   (WebKit's `WKNavigationDelegateAdapter`) implements neither of WebKit's calls that hand the app a download, so a
-//   navigation decided as `.download` (PageNavigation.swift) makes a `WKDownload` with no delegate, which WebKit cancels
-//   as it asks for a destination. SwiftUI's `WebView` still shows a `WKWebView`, which the page's host finds in the
-//   window (PageHost.swift): a `Taker` becomes its navigation delegate in front of `WebPage`'s own, handing every call
-//   it does not take to it (the runtime's forwarding: `responds(to:)` and `forwardingTarget(for:)`), and takes the two
-//   download calls. WebKit reads which calls a delegate answers when it is set, so the taker answers for everything
-//   `WebPage`'s own does (its decider, its navigation events, its history), and is set again in front of a delegate
-//   `WebPage` set anew. WebKit then downloads as a browser does: the name the server's `Content-Disposition`, the link's
-//   `download` attribute or the address gives (sanitized, "Unknown" for none), the bytes of a `blob:` or `data:` link
-//   read by WebKit itself, the file quarantined as downloaded.
+// - Taking them: `PageNavigation` (the web view's `WKNavigationDelegate`) hands every `WKDownload` WebKit creates for
+//   a `.download` policy decision to `Downloads.take(_:)`. WebKit then downloads as a browser does: the name the
+//   server's `Content-Disposition`, the link's `download` attribute or the address gives (sanitized, "Unknown" for
+//   none), the bytes of a `blob:` or `data:` link read by WebKit itself, the file quarantined as downloaded.
 // - Saving them: each into the Downloads folder under that name, made unique as Finder names a second file (`a.txt`,
 //   `a 2.txt`, before both parts of a compressed tar's extension), as WebKit writes only into a file that does not
 //   exist yet. While one runs, its progress is published on its file for Finder (the bar on its icon); its end bounces
@@ -124,52 +117,6 @@ public final class Downloads {
 		return folder.appending(path: name, directoryHint: .notDirectory)
 	}
 
-	// MARK: - Taking them from WebKit
-
-	/// The navigation delegate of the page's web view in front of the one `WebPage` set, taking its downloads (see the
-	/// file's head).
-	@MainActor
-	final class Taker: NSObject, WKNavigationDelegate {
-		/// The delegate `WebPage` set, which gets every other call.
-		///
-		/// Read by the runtime's forwarding, which is not the main actor's: a reference that never changes, of which
-		/// only `responds(to:)` is asked there.
-		nonisolated(unsafe) let inner: any WKNavigationDelegate
-		private weak var downloads: Downloads?
-
-		private init(inner: any WKNavigationDelegate, downloads: Downloads) {
-			self.inner = inner
-			self.downloads = downloads
-		}
-
-		/// Puts a taker for `downloads` in front of the navigation delegate of `view`, unless `current` is in front of
-		/// it already.
-		///
-		/// - Returns: The taker in front of the delegate, or none when the web view has no delegate (no `WebPage`'s).
-		static func put(in view: WKWebView, for downloads: Downloads, unless current: Taker?) -> Taker? {
-			if let current, view.navigationDelegate === current { return current }
-			guard let own = view.navigationDelegate else { return nil }
-			let taker = Taker(inner: own, downloads: downloads)
-			view.navigationDelegate = taker
-			return taker
-		}
-
-		override func responds(to selector: Selector!) -> Bool {
-			super.responds(to: selector) || inner.responds(to: selector)
-		}
-
-		override func forwardingTarget(for selector: Selector!) -> Any? {
-			super.responds(to: selector) ? nil : inner
-		}
-
-		func webView(_ webView: WKWebView, navigationAction: WKNavigationAction, didBecome download: WKDownload) {
-			downloads?.take(download)
-		}
-
-		func webView(_ webView: WKWebView, navigationResponse: WKNavigationResponse, didBecome download: WKDownload) {
-			downloads?.take(download)
-		}
-	}
 }
 
 /// One download of the app's list: the delegate of WebKit's `WKDownload`.
@@ -195,7 +142,7 @@ final class Download: NSObject, Identifiable, WKDownloadDelegate {
 	/// Its file's name, none before WebKit asked where it goes.
 	var name: String { file?.lastPathComponent ?? "" }
 	private(set) var state = State.starting
-	@ObservationIgnored private let download: WKDownload
+	@ObservationIgnored private var download: WKDownload?
 	@ObservationIgnored private weak var list: Downloads?
 	/// Its progress published on its file for Finder, while it runs.
 	@ObservationIgnored private var published: Progress?
@@ -220,8 +167,9 @@ final class Download: NSObject, Identifiable, WKDownloadDelegate {
 	/// Stops it: what WebKit wrote of it is removed once WebKit stopped writing.
 	func stop() {
 		guard isRunning else { return }
+		let active = download
 		ended(.stopped)
-		download.cancel { [file] _ in
+		active?.cancel { [file] _ in
 			if let file { try? FileManager.default.removeItem(at: file) }
 		}
 	}
@@ -272,9 +220,12 @@ final class Download: NSObject, Identifiable, WKDownloadDelegate {
 		}
 	}
 
-	/// It ended as `state`: its progress is no longer published, and what a failed one wrote is removed.
+	/// It ended as `state`: its progress is no longer published, WebKit's download handle is released, and what a
+	/// failed one wrote is removed.
 	private func ended(_ state: State) {
 		self.state = state
+		download?.delegate = nil
+		download = nil
 		progress?.invalidate()
 		progress = nil
 		published?.unpublish()

@@ -115,12 +115,18 @@ import Testing
 	private func ended(_ arguments: [String], once files: [String]) async throws -> ChildOutcome {
 		let shell = self.shell
 		let running = Task.detached { try await ChildProcess.run(shell, arguments, deadline: Self.lastBound) }
-		defer { await Self.end(running) }
-		try await until("the program ready: \(files)") {
-			files.allSatisfy { FileManager.default.fileExists(atPath: $0) }
+		do {
+			try await until("the program ready: \(files)") {
+				files.allSatisfy { FileManager.default.fileExists(atPath: $0) }
+			}
+			running.cancel()
+			let outcome = try await awaited(running, "the program ended: SIGTERM, the group's grace, SIGKILL, reaped")
+			await Self.end(running)
+			return outcome
+		} catch {
+			await Self.end(running)
+			throw error
 		}
-		running.cancel()
-		return try await awaited(running, "the program ended: SIGTERM, the group's grace, SIGKILL, reaped")
 	}
 
 	/// The outcome of `running`, waited for by name: the hang guard is the suite's time limit, and `until` says what it

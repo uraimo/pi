@@ -5,8 +5,8 @@ show the page of a Pi running on this Mac, or of one of the Radius account the d
 in as its owner, with the window buttons, Back and Forward, Home and the Pi switcher floating over the page and the page
 told where they are (its safe areas); File > New Window opens another, the switcher switches a window to another of this
 Mac's Pis or of the account's. The plan and the decisions are in ERNDL-1084 ("macOS app: skeleton") and, for several
-Pis, ERNDL-1693. SwiftUI with SwiftUI's `WebView`, macOS 26.2 or newer (the first with WebKit 26.2, whose Navigation API
-Pi Roam's page needs), Apple Silicon only.
+Pis, ERNDL-1693. SwiftUI with `WKWebView`, macOS 15.0 or newer (injecting a Navigation API shim for the subset Pi
+Roam's page uses when WebKit lacks it natively prior to macOS 26.2), Apple Silicon only.
 
 ## Build and run
 
@@ -949,13 +949,13 @@ another port, or a signed-out document that WebKit's back-forward cache would br
 the page is shown: covered (signing in, signed out, the fallback, a new document loading after a Back across documents)
 both are disabled. A window switched to another Pi starts its page, and its history, anew: Back never switches Pi.
 
-When they change: WebKit's list is read as it is, but `WebPage.backForwardList` tells no change and makes its items anew
-at each read (measured). So the window finds them again at each change of its state (a new document), of the page's
-address (a move the page makes inside the document, also one its bridge does not tell), and at each `route` the page
-tells: the app names the host bridge's capability `route`, sent at each change of the page's history entry once WebKit's
-list has it, so also a traversal (whose address may change before the list) and a move to an entry at the same address
-(Back off a sheet), which no address change tells. The window holds its page's model weakly (`WindowPage`,
-PiWindow.swift): the view graph keeps a strong one past a switch and a close, and the page before would stay.
+When they change: WebKit's list is read as it is, but `WKBackForwardList` tells no change. So the window finds them
+again at each change of its state (a new document), of the page's address (a move the page makes inside the document,
+also one its bridge does not tell), and at each `route` the page tells: the app names the host bridge's capability
+`route`, sent at each change of the page's history entry once WebKit's list has it, so also a traversal (whose address
+may change before the list) and a move to an entry at the same address (Back off a sheet), which no address change
+tells. The window holds its page's model weakly (`WindowPage`, PiWindow.swift): the view graph keeps a strong one past
+a switch and a close, and the page before would stay.
 
 - **Home in the bar**, right before the switcher (`HomeControl`, PageHistory.swift): the History menu's Home as a
   button, always shown and disabled as that item is. Its image is the Pi logo, Elanor's monochrome mark (its logos
@@ -1008,15 +1008,11 @@ put in its document, to a `blob:` or `data:` address: Pi Roam's picture viewers 
 to an address of the Pi that answers a file to save (`Content-Disposition: attachment`) or one WebKit cannot show
 (`PageNavigation.swift`). A download another site's frame asks for is none; a file another site answers stays WebKit's.
 
-- **How** (`Downloads.swift`): SwiftUI's `WebPage` has no download API (the macOS 27.2 SDK), and its own navigation
-  delegate takes none of WebKit's downloads, which WebKit then cancels. The app finds the page's `WKWebView` in the
-  window, as it does for the keyboard and drags, and puts a delegate of its own in front of `WebPage`'s
-  (`Downloads.Taker`), which hands every call on to it through the runtime's forwarding and takes the two download
-  calls: WebKit then downloads as Safari does, the name the server, the link's `download` attribute or the address
-  gives, a `blob:` or `data:` link read by WebKit, the file quarantined as downloaded. It is put in front as the decider
-  decides a download (WebKit reads which calls a delegate answers when it is set), again in front of a delegate
-  `WebPage` set anew; with the web view in no window, a download is cancelled. Public API only, but it leans on
-  `WebPage` keeping its own delegate on the web view: once `WebPage` has a download API, it goes.
+- **How** (`PageNavigation.swift`, `Downloads.swift`): `PageHost` owns the `WKWebView` directly, so `PageNavigation`
+  receives WebKit's `didBecome download:` callbacks directly and hands them to `Downloads`: WebKit downloads as Safari
+  does, using the name the server, the link's `download` attribute or the address gives, a `blob:` or `data:` link read
+  by WebKit, and the file quarantined as downloaded. With the web view in no window or no downloads list, a download is
+  cancelled.
 - **Where**: one list for every window, newest first. A file goes into the Downloads folder under the name WebKit
   suggests, made unique as Finder names a second file (`report 2.txt`); a download's progress is published on its file
   for Finder while it runs, its end bounces the Dock's Downloads stack; what a stopped or failed one wrote is removed.
@@ -1097,7 +1093,8 @@ to an address of the Pi that answers a file to save (`Content-Disposition: attac
   reviews hold. Two import no UI either but are `@MainActor`, the window's actor: `PageModel.swift` (the window's table
   run over a `PageView`: what the window does, testable without WebKit) and `SignInGroup.swift` (a Pi's windows signing
   in); their run's tasks call back into them, which a nonisolated class could not. `PageHost.swift` is the WebKit side
-  of the page (the `WebPage`, its navigations mapped to `PageModel`'s events), and `PiWindowModel.swift` composes the
+  of the page (the `WKWebView`, its navigations mapped to `PageModel`'s events, and `NavigationShim.swift` for pre-26.2
+  WebKit), and `PiWindowModel.swift` composes the
   two and follows the window. The window's states (`WindowState.swift`) are ERNDL-1474's "The window's states" with
   ERNDL-1185's recovery, shared with the Windows app and checked against the traces of
   `apps/roam/plugins/host-bridge/spec/reference-window.ts`; the bridge's wire format is

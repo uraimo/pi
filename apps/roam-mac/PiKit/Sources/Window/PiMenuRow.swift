@@ -142,20 +142,28 @@ struct PiSwitch: View {
 		let isOn = Binding(
 			get: { Self.isOn(state, start.state) },
 			set: { $0 ? localPis.switchOn(id) : localPis.switchOff(id) })
-		Toggle(isOn: isOn) {
+		let toggle = Toggle(isOn: isOn) {
 			Text(verbatim: name)
 		}
 		.toggleStyle(.switch)
 		.controlSize(.mini)
 		.labelsHidden()
-		// VoiceOver's switch: a switch with its label hidden is a "toggle button" to accessibility, one with its label
-		// shown a switch (measured on macOS 27: `AXToggle`, `AXSwitch`).
-		.accessibilityRepresentation {
-			Toggle(isOn: isOn) {
-				Text(verbatim: name).accessibilityHidden(true)
+		Group {
+			if #available(macOS 26.0, *) {
+				// VoiceOver's switch: a switch with its label hidden is a "toggle button" to accessibility, one with
+				// its label shown a switch (measured on macOS 27: `AXToggle`, `AXSwitch`).
+				toggle.accessibilityRepresentation {
+					Toggle(isOn: isOn) {
+						Text(verbatim: name).accessibilityHidden(true)
+					}
+					.toggleStyle(.switch)
+					.accessibilityLabel(Text(verbatim: name))
+				}
+			} else {
+				// On macOS 15, `.accessibilityRepresentation` with a switch-styled `Toggle` omits the control from the
+				// accessibility tree; labelling the `Toggle` directly keeps it visible to VoiceOver.
+				toggle.accessibilityLabel(Text(verbatim: name))
 			}
-			.toggleStyle(.switch)
-			.accessibilityLabel(Text(verbatim: name))
 		}
 		.disabled(!start.canStart || start.state.isBusy)
 		.help(Self.help(id, on: Self.isOn(state, start.state), canStart: start.canStart).map { Text(verbatim: $0) })

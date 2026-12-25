@@ -188,7 +188,7 @@ final class StandInView: @MainActor PageView {
 
 	/// Runs one of the sign-in's scripts (PageSignIn.swift), told by its arguments, as the document of
 	/// `/_pi-roam/signed-in` and the Pi would: a redeem posts its `link`, a keep has `over`, a check has neither.
-	@MainActor func evaluate(_ script: String, arguments: sending [String: Any]) async throws -> Any? {
+	@MainActor func evaluate(_ script: String, arguments: [String: Any]) async throws -> Any? {
 		scripts += 1
 		let origin = (arguments["origin"] as? String).flatMap(URL.init(string:))
 		guard let origin, let address, PageRoute.isSignInDocument(address, of: origin), pi.answers else {

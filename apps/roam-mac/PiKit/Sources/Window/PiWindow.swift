@@ -178,7 +178,11 @@ struct WindowToolbar: ToolbarContent {
 		ToolbarItem(placement: .navigation) { BackForwardControl(windowPage: windowPage) }
 		ToolbarItem(placement: .navigation) { HomeControl(windowPage: windowPage) }
 		ToolbarItem(placement: .navigation) { PiSwitcher(value: $value) }
-		ToolbarSpacer(.flexible)
+		if #available(macOS 26.0, *) {
+			ToolbarSpacer(.flexible)
+		} else {
+			ToolbarItem(placement: .automatic) { Spacer() }
+		}
 		if let downloads, !downloads.items.isEmpty {
 			ToolbarItem(placement: .primaryAction) { DownloadsControl(downloads: downloads, window: value.window) }
 		}

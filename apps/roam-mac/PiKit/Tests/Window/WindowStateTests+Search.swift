@@ -753,23 +753,29 @@ extension WindowStateTests.Search {
 		static let origins = [URL(string: "http://127.0.0.1:8789")!, URL(string: "http://127.0.0.1:8790")!]
 
 		/// Every event, each with the values that tell its rows apart.
-		static let events: [WindowState.Event] =
-			routes.map { .signInStarted(route: $0) } + routes.map { .lost(route: $0) }
-			+ origins.map { .connected(origin: $0) } + [.noPi, .waited]
-			+ [WindowState.Checked.valid(measured: false), .valid(measured: true), .none, .refused, .failed].map {
-				.checked($0)
-			}
-			+ [WindowState.Redeemed.kept(measured: false), .kept(measured: true), .refused, .failed].map {
-				.redeemed($0)
-			}
-			+ numbers.map { .signedOut(sequence: $0) } + numbers.map { .ready(sequence: $0) }
-			+ numbers.map { .said(hello: $0) }
-			+ [false, true].flatMap { document in
+		static let events: [WindowState.Event] = {
+			var all: [WindowState.Event] = []
+			all += routes.map { .signInStarted(route: $0) }
+			all += routes.map { .lost(route: $0) }
+			all += origins.map { .connected(origin: $0) }
+			all += [.noPi, .waited]
+			all += [
+				WindowState.Checked.valid(measured: false), .valid(measured: true), .none, .refused, .failed,
+			].map { .checked($0) }
+			all += [
+				WindowState.Redeemed.kept(measured: false), .kept(measured: true), .refused, .failed,
+			].map { .redeemed($0) }
+			all += numbers.map { .signedOut(sequence: $0) }
+			all += numbers.map { .ready(sequence: $0) }
+			all += numbers.map { .said(hello: $0) }
+			all += [false, true].flatMap { document in
 				[false, true].map { WindowState.Event.committed(document: document, settled: $0) }
 			}
-			+ [.measured, .navigationStarted, .navigationEnded(settled: false), .navigationEnded(settled: true)]
-			+ [.cutOff, .crashed, .hello, .foreignHello, .bye, .delivered, .scriptFailed, .slow, .showAnyway]
-			+ [.runStarted]
+			all += [.measured, .navigationStarted, .navigationEnded(settled: false), .navigationEnded(settled: true)]
+			all += [.cutOff, .crashed, .hello, .foreignHello, .bye, .delivered, .scriptFailed, .slow, .showAnyway]
+			all += [.runStarted]
+			return all
+		}()
 
 		/// The routes a page tells: none, one of the Pi's, and one under `/_pi-roam/`, which the window never keeps.
 		private static let routes = [nil, "/w/pi", "/_pi-roam/signed-in"]

@@ -59,7 +59,7 @@ extension OnScreen {
 						downloads: downloads, open: open))
 				do { try await body(held) } catch { failure = error }
 				let all = [held] + held.others
-				for held in all { held.model.page.stopLoading() }
+				for held in all { held.model.webView.stopLoading() }
 				// Every run cancelled before any is awaited: meanwhile another would start a load (Astra,
 				// review round 23).
 				for run in all.flatMap(\.runs) { run.cancel() }
@@ -162,18 +162,18 @@ extension OnScreen {
 
 		/// Posts `messages` (JavaScript objects) from the page to the app, in order.
 		private func post(_ model: PiWindowModel, _ messages: String...) async throws {
-			_ = try await model.page.callJavaScript(
+			_ = try await model.webView.callJavaScript(
 				messages.map { "window.webkit.messageHandlers.piHost.postMessage(\($0));" }.joined())
 		}
 
 		/// The sign-in the page's document reads, as Pi Roam's page does.
 		private func signIn(of model: PiWindowModel) async throws -> String? {
-			try await model.page.callJavaScript("return localStorage.getItem('pi.sign-in')") as? String
+			try await model.webView.callJavaScript("return localStorage.getItem('pi.sign-in')") as? String
 		}
 
 		/// The sign-in the Pi's empty document read at its start, as Pi Roam's page head reads it.
 		private func signInAtStart(of model: PiWindowModel) async throws -> String? {
-			try await model.page.callJavaScript("return window.signInAtStart") as? String
+			try await model.webView.callJavaScript("return window.signInAtStart") as? String
 		}
 
 		/// The number of times the Pi was asked for its root.
@@ -209,7 +209,7 @@ extension OnScreen {
 			try await until("the app said hello") { asked(model) != nil }
 			let before = try #require(asked(model))
 			// In one script: one of the app's still on its way would hold the page before a second ran.
-			_ = try await model.page.callJavaScript(
+			_ = try await model.webView.callJavaScript(
 				"""
 				window.addEventListener('pi-host', () => { for (;;); });
 				window.webkit.messageHandlers.piHost.postMessage({ kind: 'hello', version: 1, appearance: 'system' });
@@ -223,7 +223,8 @@ extension OnScreen {
 			// The model's committed document too: WebKit names a load's address, and may say it loads nothing, before
 			// the load starts (a test went on before the root committed, under load).
 			try await until("the Pi's page loaded") {
-				!model.page.isLoading && model.page.url?.port == pi.port && model.page.url?.path() != TestPi.signedIn
+				!model.webView.isLoading && model.webView.url?.port == pi.port
+					&& model.webView.url?.path() != TestPi.signedIn
 					&& model.state.page?.document == true
 			}
 		}
@@ -244,7 +245,7 @@ extension OnScreen {
 					"the root read the sign-in at its start")
 				// A run started again (SwiftUI's task) picks the window up as it is: the page stays, nothing is asked
 				// (owner, 2026-12-05).
-				_ = try await model.page.callJavaScript("history.pushState(null, '', '/w/pi?tab=2#end')")
+				_ = try await model.webView.callJavaScript("history.pushState(null, '', '/w/pi?tab=2#end')")
 				try await ready(model)
 				let shown = model.state
 				let asked = pi.channel.requests.count
@@ -257,9 +258,9 @@ extension OnScreen {
 				// The next sign-in (the person's Reload or Sign in) checks the kept sign-in and reuses it, and loads
 				// the page's route, a move inside the document too (Astra, review round 37).
 				model.pageModel.signIn()
-				try await until("the route loaded again") { pi.pages.count == 4 && !model.page.isLoading }
+				try await until("the route loaded again") { pi.pages.count == 4 && !model.webView.isLoading }
 				#expect(pi.pages == ["/_pi-roam/signed-in", "/", "/_pi-roam/signed-in", "/w/pi?tab=2"])
-				#expect(model.page.url?.fragment() == "end")
+				#expect(model.webView.url?.fragment() == "end")
 				#expect(pi.checks == [TestPi.signIn(for: token)])
 				#expect(pi.counts.links == 1 && pi.counts.signIns == 1, "no link asked for, none redeemed")
 				#expect(try await signInAtStart(of: model) == TestPi.signIn(for: token))
@@ -281,7 +282,7 @@ extension OnScreen {
 				try await loaded(other.model, pi)
 				for model in [held.model, other.model] { try await ready(model) }
 				#expect(held.model.state.isShown && other.model.state.isShown)
-				#expect(held.model.page !== other.model.page)
+				#expect(held.model.webView !== other.model.webView)
 				let token = TestPi.signIn(for: try #require(pi.redeemed.first))
 				#expect(pi.redeemed.count == 1, "one owner link for both")
 				#expect(pi.checks == [token], "the second window checked the first's sign-in")
@@ -308,7 +309,9 @@ extension OnScreen {
 					let firstToken = try #require(first.redeemed.first)
 					let secondToken = try #require(second.redeemed.first)
 					#expect(try await signIn(of: other) == TestPi.signIn(for: secondToken))
-					for try await _ in one.page.reload() {}
+					let count = first.pages.count
+					_ = one.webView.reload()
+					try await until("first reloaded") { first.pages.count > count && !one.webView.isLoading }
 					#expect(try await signIn(of: one) == TestPi.signIn(for: firstToken), "not the second Pi's")
 				}
 			}
@@ -335,7 +338,7 @@ extension OnScreen {
 				try FileManager.default.removeItem(at: runtime.hold)
 				try await until("the start ended") { localPi.state == .started }
 				#expect(atTheEnd == .connecting, "the window asks at once, not after its second's wait")
-				try await until("the Pi's page loaded") { !model.page.isLoading && model.page.url?.path() == "/" }
+				try await until("the Pi's page loaded") { !model.webView.isLoading && model.webView.url?.path() == "/" }
 			}
 		}
 
@@ -346,12 +349,12 @@ extension OnScreen {
 			try await running(pi) { model, _ in
 				try await loaded(model, pi)
 				try await ready(model)
-				#expect(model.page.backForwardList.backList.count == 1, "the sign-in's document is the one before")
-				_ = try await model.page.callJavaScript("history.back()")
+				#expect(model.webView.backForwardList.backList.count == 1, "the sign-in's document is the one before")
+				_ = try await model.webView.callJavaScript("history.back()")
 				// A navigation allowed would start at once.
 				try await Task.sleep(for: .milliseconds(500))
 				#expect(model.state.isShown)
-				#expect(model.page.url?.path() == "/")
+				#expect(model.webView.url?.path() == "/")
 				#expect(signInDocuments(pi) == 1)
 			}
 		}
@@ -364,11 +367,11 @@ extension OnScreen {
 			try await running(pi) { model, _ in
 				try await loaded(model, pi)
 				try await ready(model)
-				#expect(model.page.backForwardList.backList.count == 1, "the sign-in's document is the one before")
+				#expect(model.webView.backForwardList.backList.count == 1, "the sign-in's document is the one before")
 				#expect(model.step(.back) == nil)
 				#expect(model.step(.forward) == nil)
 				// A move the page makes changes its address, which is followed.
-				_ = try await model.page.callJavaScript("history.pushState(null, '', '/w/a')")
+				_ = try await model.webView.callJavaScript("history.pushState(null, '', '/w/a')")
 				try await until("Back to the root") { model.step(.back)?.path() == "/" }
 				// A traversal is told by the page's `route`, as Pi Roam's page tells it.
 				model.go(.back)
@@ -380,13 +383,16 @@ extension OnScreen {
 				#expect(model.step(.back)?.path() == "/")
 				#expect(model.step(.forward) == nil)
 				// Another document: Back goes back to the one before, covered until it says `ready`.
-				for try await _ in model.page.load(pi.origin.appending(path: "w/next")) {}
+				_ = model.webView.load(URLRequest(url: pi.origin.appending(path: "w/next")))
+				try await until("w/next loaded") {
+					model.webView.backForwardList.currentItem?.url.path() == "/w/next" && !model.webView.isLoading
+				}
 				try await ready(model)
 				#expect(model.step(.back)?.path() == "/w/a")
 				let shownAsked = try #require(asked(model))
 				model.go(.back)
 				try await until("the document before committed") { asked(model).map { $0 > shownAsked } ?? false }
-				#expect(model.page.backForwardList.currentItem?.url.path() == "/w/a")
+				#expect(model.webView.backForwardList.currentItem?.url.path() == "/w/a")
 				#expect(!model.state.isShown)
 				#expect(model.step(.back) == nil)
 				#expect(model.step(.forward) == nil)
@@ -395,9 +401,9 @@ extension OnScreen {
 				#expect(model.step(.back)?.path() == "/")
 				// A sign-in anew leaves its document behind the route loaded again: Back stops there.
 				model.pageModel.signIn()
-				try await until("the route loaded again") { signInDocuments(pi) == 2 && !model.page.isLoading }
+				try await until("the route loaded again") { signInDocuments(pi) == 2 && !model.webView.isLoading }
 				try await ready(model)
-				#expect(model.page.backForwardList.backList.last?.url.path() == TestPi.signedIn)
+				#expect(model.webView.backForwardList.backList.last?.url.path() == TestPi.signedIn)
 				#expect(model.step(.back) == nil)
 			}
 		}
@@ -415,8 +421,8 @@ extension OnScreen {
 					changed.withLock { $0 = true }
 				}
 				// A sheet's entry: the same address, so WebKit's list moved but the page's address did not.
-				_ = try await model.page.callJavaScript("history.pushState({ sheet: 1 }, '')")
-				#expect(model.page.backForwardList.backList.last?.url.path() == "/")
+				_ = try await model.webView.callJavaScript("history.pushState({ sheet: 1 }, '')")
+				#expect(model.webView.backForwardList.backList.last?.url.path() == "/")
 				#expect(model.step(.back) == nil)
 				try await post(model, Self.route("/"))
 				try await until("Back's step observed to change") { changed.withLock { $0 } }
@@ -426,7 +432,7 @@ extension OnScreen {
 
 		/// Waits until the page's history is at `key`, then tells its route, as Pi Roam's page does after a traversal.
 		private func told(_ model: PiWindowModel, _ key: String) async throws {
-			try await until("at \(key)") { model.page.backForwardList.currentItem?.url.path() == key }
+			try await until("at \(key)") { model.webView.backForwardList.currentItem?.url.path() == key }
 			try await post(model, Self.route(key))
 		}
 
@@ -451,18 +457,21 @@ extension OnScreen {
 				let message = HostMessage.pointer(ask: 424242, at: nil).json
 				let dispatched = { (origin: URL) in
 					let serialized = try #require(Origin(origin)).serialized
-					_ = try await model.page.callJavaScript(
+					_ = try await model.webView.callJavaScript(
 						HostBridge.script, arguments: ["origin": serialized, "json": message])
-					return try await model.page.callJavaScript("return window.got") as? Int
+					return try await model.webView.callJavaScript("return window.got") as? Int
 				}
-				_ = try await model.page.callJavaScript(listen)
+				_ = try await model.webView.callJavaScript(listen)
 				// A page's own `URL` decides nothing (Astra, review round 29).
-				_ = try await model.page.callJavaScript(
+				_ = try await model.webView.callJavaScript(
 					"window.URL = function () { return { origin: location.origin } }; return true")
 				#expect(try await dispatched(other.origin) == 0, "another origin than the document's")
 				#expect(try await dispatched(pi.origin) == 1, "the Pi's")
-				for try await _ in model.page.load(URL(string: "about:blank")!) {}
-				_ = try await model.page.callJavaScript(listen)
+				_ = model.webView.load(URLRequest(url: URL(string: "about:blank")!))
+				try await until("about:blank loaded") {
+					model.webView.url?.absoluteString == "about:blank" && !model.webView.isLoading
+				}
+				_ = try await model.webView.callJavaScript(listen)
 				#expect(try await dispatched(pi.origin) == 0, "a document on no origin")
 			}
 		}
@@ -526,6 +535,7 @@ extension OnScreen {
 			}
 
 			private static func texts(in view: NSView) -> [String] {
+				if view is NSButton { return [] }
 				let own = (view as? NSTextField).map { [$0.stringValue] } ?? []
 				return (own + view.subviews.flatMap(texts)).filter { !$0.isEmpty }
 			}
@@ -544,14 +554,14 @@ extension OnScreen {
 					styleMask: [.titled, .fullSizeContentView],
 					backing: .buffered, defer: false)
 				window.isReleasedWhenClosed = false
-				window.contentView = NSHostingView(rootView: WebView(model.page))
+				window.contentView = NSHostingView(rootView: PageWebView(webView: model.webView))
 				defer { window.contentView = nil }
 				held.attach(window)
 				held.run()
 				try await loaded(model, pi)
 				try await ready(model)
 				let frame = { (attributes: String) in
-					_ = try await model.page.callJavaScript(
+					_ = try await model.webView.callJavaScript(
 						"""
 						const frame = document.createElement('iframe');
 						\(attributes)
@@ -559,7 +569,7 @@ extension OnScreen {
 						return true;
 						""")
 				}
-				_ = try await model.page.callJavaScript("alert('the page'); return true")
+				_ = try await model.webView.callJavaScript("alert('the page'); return true")
 				try await frame("frame.srcdoc = '<script>alert(\"its frame\")</script>';")
 				try await frame("frame.src = '\(other.origin.absoluteString)/alert';")
 				try await frame(
@@ -594,7 +604,7 @@ extension OnScreen {
 				let model = held.model
 				let window = testWindow()
 				window.isReleasedWhenClosed = false
-				let view = NSHostingView(rootView: WebView(model.page))
+				let view = NSHostingView(rootView: PageWebView(webView: model.webView))
 				window.contentView = view
 				defer { window.contentView = nil }
 				held.attach(window)
@@ -604,7 +614,7 @@ extension OnScreen {
 				try await ready(model)
 				// A `hello` in another version after the alert: the page went on past it.
 				let script = Task {
-					try await model.page.callJavaScript(
+					try await model.webView.callJavaScript(
 						"alert('open'); "
 							+ "window.webkit.messageHandlers.piHost.postMessage({ kind: 'hello', version: 2 }); "
 							+ "return true;"
@@ -644,7 +654,7 @@ extension OnScreen {
 				Task { answer = await model.dialogs.sheet(NSAlert()) }
 				try await until("the dialog open") { window.attachedSheet != nil }
 				let before = try #require(asked(model))
-				_ = model.page.load(pi.origin.appending(path: "next"))
+				_ = model.webView.load(URLRequest(url: pi.origin.appending(path: "next")))
 				try await until("the next document committed") { asked(model).map { $0 > before } ?? false }
 				try await until("the old document's dialog answered") { answer != nil }
 				#expect(answer == .cancel)
@@ -658,7 +668,7 @@ extension OnScreen {
 			defer { pi.close() }
 			try await running(pi) { model, window in
 				window.isReleasedWhenClosed = false
-				let host = NSHostingView(rootView: WebView(model.page))
+				let host = NSHostingView(rootView: PageWebView(webView: model.webView))
 				window.contentView = host
 				window.orderBack(nil)
 				defer {
@@ -669,7 +679,7 @@ extension OnScreen {
 				try await loaded(model, pi)
 				try await ready(model)
 				let before = try #require(asked(model))
-				let script = Task { _ = try? await model.page.callJavaScript("return confirm('the old page')") }
+				let script = Task { _ = try? await model.webView.callJavaScript("return confirm('the old page')") }
 				defer { script.cancel() }
 				try await until("the dialog open") { window.attachedSheet != nil }
 				try endProcess(host)
@@ -690,18 +700,18 @@ extension OnScreen {
 					styleMask: [.titled, .fullSizeContentView],
 					backing: .buffered, defer: false)
 				window.isReleasedWhenClosed = false
-				window.contentView = NSHostingView(rootView: WebView(model.page))
+				window.contentView = NSHostingView(rootView: PageWebView(webView: model.webView))
 				defer { window.contentView = nil }
 				held.attach(window)
 				held.run()
 				try await loaded(model, pi)
 				try await ready(model)
-				_ = try await model.page.callJavaScript("alert('the current document'); return true")
+				_ = try await model.webView.callJavaScript("alert('the current document'); return true")
 				try #require(window.begun == 1, "the current document's dialog comes to the window")
 				pi.stop()
-				do { for try await _ in model.page.reload() {} } catch {}
+				_ = model.webView.reload()
 				try await until("the Pi is gone") { model.state == .waitingForPi }
-				_ = try await model.page.callJavaScript("alert('connection lost'); return true")
+				_ = try await model.webView.callJavaScript("alert('connection lost'); return true")
 				#expect(window.begun == 1, "none over the cover from the document left behind")
 			}
 		}
@@ -717,13 +727,13 @@ extension OnScreen {
 					styleMask: [.titled, .fullSizeContentView],
 					backing: .buffered, defer: false)
 				window.isReleasedWhenClosed = false
-				window.contentView = NSHostingView(rootView: WebView(model.page))
+				window.contentView = NSHostingView(rootView: PageWebView(webView: model.webView))
 				defer { window.contentView = nil }
 				held.attach(window)
 				held.run()
 				try await loaded(model, pi)
 				try await until("the document committed, not ready") { asked(model) != nil && !model.state.isShown }
-				_ = try await model.page.callJavaScript("alert('current, not ready'); return true")
+				_ = try await model.webView.callJavaScript("alert('current, not ready'); return true")
 				#expect(window.begun == 1, "the current document's, before its `ready`")
 				try await ready(model)
 				// Its Pi unreachable, then answering late: a sign-in, then the root held.
@@ -731,16 +741,16 @@ extension OnScreen {
 				pi.hold(true)
 				defer { pi.hold(false) }
 				pi.resetPages(true)
-				_ = model.page.reload()
+				_ = model.webView.reload()
 				try await until("signing in") { model.state == .connecting }
 				pi.resetPages(false)
-				_ = try await model.page.callJavaScript("alert('while signing in'); return true")
+				_ = try await model.webView.callJavaScript("alert('while signing in'); return true")
 				#expect(window.begun == 1, "none from the document before, while signing in")
 				try await until("the root loads") {
 					if case .loading(let loading) = model.state { return !loading.document }
 					return false
 				}
-				_ = try await model.page.callJavaScript("alert('while the root loads'); return true")
+				_ = try await model.webView.callJavaScript("alert('while the root loads'); return true")
 				#expect(window.begun == 1, "none from the document before, while the root loads")
 			}
 		}
@@ -756,23 +766,23 @@ extension OnScreen {
 					styleMask: [.titled, .fullSizeContentView],
 					backing: .buffered, defer: false)
 				window.isReleasedWhenClosed = false
-				window.contentView = NSHostingView(rootView: WebView(model.page))
+				window.contentView = NSHostingView(rootView: PageWebView(webView: model.webView))
 				defer { window.contentView = nil }
 				held.attach(window)
 				held.run()
 				try await loaded(model, pi)
 				try await ready(model)
-				_ = try await model.page.callJavaScript("alert('before'); return true;")
+				_ = try await model.webView.callJavaScript("alert('before'); return true;")
 				try #require(window.begun == 1, "the page's dialog comes to its window")
 				pi.hold(true)
 				defer { pi.hold(false) }
-				_ = try await model.page.callJavaScript(
+				_ = try await model.webView.callJavaScript(
 					"void fetch('/pending').then(() => { alert('after'); window.answered = true; }); return true;")
 				try await until("the request reached the Pi") { pi.pages.contains("/pending") }
 				window.close()
 				pi.hold(false)
 				try await until("the page's alert answered") {
-					try await model.page.callJavaScript("return window.answered === true") as? Bool == true
+					try await model.webView.callJavaScript("return window.answered === true") as? Bool == true
 				}
 				#expect(window.begun == 1, "none on the closed window")
 			}
@@ -790,20 +800,20 @@ extension OnScreen {
 				defer { pi.holdSignInDocument(false) }
 				model.pageModel.signIn()
 				#expect(model.state == .connecting)
-				_ = try await model.page.callJavaScript("location.assign('/while-connecting')")
+				_ = try await model.webView.callJavaScript("location.assign('/while-connecting')")
 				try await until("opening the sign-in, its document held") {
 					if case .opening = model.state { return pi.pages.filter { $0 == "/_pi-roam/signed-in" }.count == 2 }
 					return false
 				}
 				// While opening, WebKit itself drops a script's navigation of the document before: the app's load is
 				// pending (mutation-checked: allowing any navigation while opening keeps this test passing).
-				_ = try await model.page.callJavaScript("location.assign('/while-opening')")
+				_ = try await model.webView.callJavaScript("location.assign('/while-opening')")
 				// A navigation allowed would reach the Pi at once.
 				try await Task.sleep(for: .milliseconds(500))
 				#expect(!pi.pages.contains("/while-connecting") && !pi.pages.contains("/while-opening"), "\(pi.pages)")
 				pi.holdSignInDocument(false)
 				try await until("the root loaded again") {
-					pi.pages.filter { $0 == "/" }.count == 2 && !model.page.isLoading
+					pi.pages.filter { $0 == "/" }.count == 2 && !model.webView.isLoading
 				}
 			}
 		}
@@ -815,7 +825,7 @@ extension OnScreen {
 				try await loaded(model, pi)
 				// The page goes elsewhere on the Pi; the answer is held, so the navigation stays provisional.
 				pi.hold(true)
-				let next = Task { for try await _ in model.page.load(pi.origin.appending(path: "w/next")) {} }
+				_ = model.webView.load(URLRequest(url: pi.origin.appending(path: "w/next")))
 				// The model's own record of it, not only WebKit's (review round 28: `isLoading` came first, 3
 				// runs in 8).
 				try await until("the navigation started") {
@@ -826,9 +836,10 @@ extension OnScreen {
 				#expect(!model.state.isShown, "the outgoing document's ready shows nothing")
 				let outgoing = try #require(asked(model))
 				pi.hold(false)
-				try await next.value
 				// The model's commit of the next document, not the load's own end (Astra, review round 54).
-				try await until("the next document committed") { asked(model).map { $0 > outgoing } ?? false }
+				try await until("the next document committed") {
+					asked(model).map { $0 > outgoing } ?? false && !model.webView.isLoading
+				}
 				try await ready(model)
 				#expect(model.state.isShown)
 			}
@@ -843,20 +854,18 @@ extension OnScreen {
 				try await loaded(model, pi)
 				try await ready(model)
 				let before = try #require(asked(model))
-				let stalled = Task { for try await _ in model.page.load(pi.origin.appending(path: "stall")) {} }
+				_ = model.webView.load(URLRequest(url: pi.origin.appending(path: "stall")))
 				try await until("the stalled document committed") { asked(model).map { $0 > before } ?? false }
 				let stalledAsked = try #require(asked(model))
 				pi.hold(true)
 				defer { pi.hold(false) }
-				let away = Task { for try await _ in model.page.load(pi.origin.appending(path: "away")) {} }
+				_ = model.webView.load(URLRequest(url: pi.origin.appending(path: "away")))
 				try await until("the navigation away reached the Pi") { pi.pages.contains("/away") }
-				_ = try? await stalled.value
 				pi.hold(false)
-				_ = try? await away.value
 				// The model's commit of the document away, by its newer number, before its hello (Astra,
 				// review round 54).
 				try await until("the document away committed") {
-					!model.page.isLoading && model.page.url?.path() == "/away"
+					!model.webView.isLoading && model.webView.url?.path() == "/away"
 						&& asked(model).map { $0 > stalledAsked } ?? false
 				}
 				try await hello(model)
@@ -876,19 +885,17 @@ extension OnScreen {
 				try await loaded(model, pi)
 				try await ready(model)
 				let before = try #require(asked(model))
-				let stalled = Task { for try await _ in model.page.load(pi.origin.appending(path: "stall")) {} }
+				_ = model.webView.load(URLRequest(url: pi.origin.appending(path: "stall")))
 				try await until("the stalled document committed") { asked(model).map { $0 > before } ?? false }
 				let number = try #require(asked(model))
 				pi.hold(true)
 				defer { pi.hold(false) }
-				let away = Task { for try await _ in model.page.load(pi.origin.appending(path: "away")) {} }
+				_ = model.webView.load(URLRequest(url: pi.origin.appending(path: "away")))
 				try await until("the navigation away reached the Pi") { pi.pages.contains("/away") }
-				_ = try? await stalled.value
-				try #require(model.page.isLoading)
+				try #require(model.webView.isLoading)
 				try await post(model, "{ kind: 'ready', version: 1, sequence: \(number) }")
 				#expect(!model.state.isShown, "the Pi still holds the navigation away")
-				model.page.stopLoading()
-				_ = try? await away.value
+				model.webView.stopLoading()
 				try await until("the document that stayed is shown") { model.state.isShown }
 			}
 		}
@@ -902,20 +909,23 @@ extension OnScreen {
 			try await running(pi) { model, window in
 				try await loaded(model, pi)
 				try await ready(model)
-				_ = try await model.page.callJavaScript(
+				_ = try await model.webView.callJavaScript(
 					"""
 					addEventListener('pageshow', (event) => { window.restored = event.persisted });
 					addEventListener('pi-host', (event) => {
 						if (event.detail.kind === 'hello') window.helloWidth = event.detail.values.titlebarArea.width;
 					});
 					""")
-				let first = try #require(model.page.backForwardList.currentItem)
+				let first = try #require(model.webView.backForwardList.currentItem)
 				let shownAsked = try #require(asked(model))
-				for try await _ in model.page.load(pi.origin.appending(path: "w/next")) {}
+				_ = model.webView.load(URLRequest(url: pi.origin.appending(path: "w/next")))
+				try await until("w/next loaded") {
+					model.webView.backForwardList.currentItem?.url.path() == "/w/next" && !model.webView.isLoading
+				}
 				try await until("the next document committed") { asked(model).map { $0 > shownAsked } ?? false }
 				try await ready(model)
 				// While the first page is in the cache, the window changes: its values change with it.
-				_ = try await model.page.callJavaScript(
+				_ = try await model.webView.callJavaScript(
 					"""
 					addEventListener('pi-host', (event) => {
 						if (event.detail.kind === 'values') window.width = event.detail.values.titlebarArea.width;
@@ -924,17 +934,19 @@ extension OnScreen {
 				window.setContentSize(NSSize(width: 800, height: 400))
 				var current: Double?
 				try await until("the next page got the new values") {
-					current = try await model.page.callJavaScript("return window.width") as? Double
+					current = try await model.webView.callJavaScript("return window.width") as? Double
 					return current != nil
 				}
 				let nextAsked = try #require(asked(model))
-				for try await _ in model.page.load(first) {}
+				_ = model.webView.go(to: first)
+				try await until("the restored page committed") {
+					asked(model).map { $0 > nextAsked } ?? false && !model.webView.isLoading
+				}
 				#expect(
-					try await model.page.callJavaScript("return window.restored") as? Bool == true, "from the cache")
-				try await until("the restored page committed") { asked(model).map { $0 > nextAsked } ?? false }
+					try await model.webView.callJavaScript("return window.restored") as? Bool == true, "from the cache")
 				#expect(!model.state.isShown)
 				try await until("the restored page got the app's hello") {
-					try await model.page.callJavaScript("return window.helloWidth") as? Double == current
+					try await model.webView.callJavaScript("return window.helloWidth") as? Double == current
 				}
 				try await ready(model)
 				#expect(model.state.isShown)
@@ -960,42 +972,44 @@ extension OnScreen {
 				drag.pointerNow = { resting }
 				// The test's window on top wherever the pointer is.
 				drag.topmost = { [window] _ in window.windowNumber }
-				_ = try await model.page.callJavaScript(record)
+				_ = try await model.webView.callJavaScript(record)
 				for x in 500..<550 { drag.pointer.give(CGPoint(x: x, y: 16)) }
 				try await until("the last pointer came") {
-					try await model.page.callJavaScript(
+					try await model.webView.callJavaScript(
 						"return window.pointers.at(-1)?.x === 549 && window.pointers.at(-1).y === 16") as? Bool == true
 				}
 				#expect(
-					try await model.page.callJavaScript("return window.pointers.length") as? Int == 2,
+					try await model.webView.callJavaScript("return window.pointers.length") as? Int == 2,
 					"the first, then the latest")
 				// While a new document loads the page is covered: no titlebar area, the window drags as any, the
 				// pointer is taken back; once it is shown the new document gets the resting pointer.
 				let number = try #require(asked(model))
-				for try await _ in model.page.reload() {}
-				try await until("the reload committed") { asked(model).map { $0 > number } ?? false }
+				_ = model.webView.reload()
+				try await until("the reload committed") {
+					asked(model).map { $0 > number } ?? false && !model.webView.isLoading
+				}
 				#expect(drag.area == .zero)
-				_ = try await model.page.callJavaScript(record)
+				_ = try await model.webView.callJavaScript(record)
 				try await ready(model)
 				#expect(drag.area.height > 0)
 				try await until("the resting pointer came") {
-					try await model.page.callJavaScript(
+					try await model.webView.callJavaScript(
 						"return window.pointers.at(-1)?.x === 300 && window.pointers.at(-1).y === 10") as? Bool == true
 				}
 				// A new bridge in the document (an apply of the plugin) says hello: covered, it gets the pointer taken
 				// back, then the resting pointer again once it is shown, each with a new number (opus and astra, review
 				// round 5).
-				let asks = try #require(try await model.page.callJavaScript("return window.pointers.length") as? Int)
+				let asks = try #require(try await model.webView.callJavaScript("return window.pointers.length") as? Int)
 				try await hello(model)
 				#expect(drag.area == .zero)
 				try await ready(model)
 				try await until("the pointer came again") {
-					try await model.page.callJavaScript(
+					try await model.webView.callJavaScript(
 						"return window.pointers.length > \(asks) && window.pointers.at(-1)?.x === 300") as? Bool == true
 				}
 				drag.pointer.give(nil)
 				try await until("the pointer left") {
-					try await model.page.callJavaScript("return window.pointers.at(-1) === null") as? Bool == true
+					try await model.webView.callJavaScript("return window.pointers.at(-1) === null") as? Bool == true
 				}
 			}
 		}
@@ -1014,34 +1028,42 @@ extension OnScreen {
 				drag.pointerNow = { now }
 				// The test's window on top wherever the pointer is.
 				drag.topmost = { [window] _ in window.windowNumber }
-				_ = try await model.page.callJavaScript(
+				_ = try await model.webView.callJavaScript(
 					"""
 					window.received = [];
 					addEventListener('pi-host', (event) => { \
 					if (event.detail.kind === 'pointer') received.push(event.detail) });
 					addEventListener('pageshow', (event) => { window.restored = event.persisted });
 					""")
-				let last = { (what: String) in try await model.page.callJavaScript("return received.at(-1)?.\(what)") }
+				let last = { (what: String) in try await model.webView.callJavaScript("return received.at(-1)?.\(what)")
+				}
 				drag.giveAgain()
 				try await until("the page has the point") { try await last("at?.x") as? Double == 300.5 }
 				let first = try #require(try await last("ask") as? Int)
-				let item = try #require(model.page.backForwardList.currentItem)
+				let item = try #require(model.webView.backForwardList.currentItem)
 				let number = try #require(asked(model))
-				for try await _ in model.page.load(pi.origin.appending(path: "w/next")) {}
+				_ = model.webView.load(URLRequest(url: pi.origin.appending(path: "w/next")))
+				try await until("w/next loaded") {
+					model.webView.backForwardList.currentItem?.url.path() == "/w/next" && !model.webView.isLoading
+				}
 				try await until("the next document committed") { asked(model).map { $0 > number } ?? false }
 				now = nil
 				try await ready(model)
-				for try await _ in model.page.load(item) {}
+				let nextAsked = try #require(asked(model))
+				_ = model.webView.go(to: item)
+				try await until("the restored page committed") {
+					asked(model).map { $0 > nextAsked } ?? false && !model.webView.isLoading
+				}
 				#expect(
-					try await model.page.callJavaScript("return window.restored") as? Bool == true, "from the cache")
+					try await model.webView.callJavaScript("return window.restored") as? Bool == true, "from the cache")
 				try await until("the restored page got nil") { try await last("at") is NSNull }
 				let restored = try #require(try await last("ask") as? Int)
 				#expect(restored > first)
 				try await ready(model)
-				let count = try #require(try await model.page.callJavaScript("return received.length") as? Int)
+				let count = try #require(try await model.webView.callJavaScript("return received.length") as? Int)
 				try await hello(model)
 				try await until("the new bridge got nil, though the pointer did not move") {
-					try await model.page.callJavaScript("return received.length") as? Int == count + 1
+					try await model.webView.callJavaScript("return received.length") as? Int == count + 1
 				}
 				#expect(try await last("at") is NSNull)
 				#expect(try #require(try await last("ask") as? Int) > restored)
@@ -1082,11 +1104,10 @@ extension OnScreen {
 				try await loaded(model, pi)
 				try await ready(model)
 				let before = try #require(asked(model))
-				let load = Task { for try await _ in model.page.load(pi.origin.appending(path: "cut-once")) {} }
+				_ = model.webView.load(URLRequest(url: pi.origin.appending(path: "cut-once")))
 				try await until("the document committed") { asked(model).map { $0 > before } ?? false }
-				_ = try? await load.value
 				try await until("signed in again, its route loaded") {
-					signInDocuments(pi) == 2 && !model.page.isLoading && model.page.url?.path() == "/cut-once"
+					signInDocuments(pi) == 2 && !model.webView.isLoading && model.webView.url?.path() == "/cut-once"
 						&& model.state.page?.document == true
 				}
 				#expect(pi.pages.filter { $0 == "/cut-once" }.count == 2 && roots(pi) == 1, "the route, not the root")
@@ -1100,14 +1121,14 @@ extension OnScreen {
 			let pi = try TestPi()
 			defer { pi.close() }
 			try await running(pi) { model, window in
-				let view = NSHostingView(rootView: WebView(model.page))
+				let view = NSHostingView(rootView: PageWebView(webView: model.webView))
 				window.contentView = view
 				defer { window.contentView = nil }
 				try await loaded(model, pi)
-				_ = try await model.page.callJavaScript("history.pushState(null, '', '/w/pi?tab=2')")
+				_ = try await model.webView.callJavaScript("history.pushState(null, '', '/w/pi?tab=2')")
 				try await ready(model)
 				try endProcess(view)
-				try await until("reloaded in place") { pi.pages.contains("/w/pi?tab=2") && !model.page.isLoading }
+				try await until("reloaded in place") { pi.pages.contains("/w/pi?tab=2") && !model.webView.isLoading }
 				#expect(model.pageModel.machine.recovered)
 				try await ready(model)
 				#expect(
@@ -1126,7 +1147,7 @@ extension OnScreen {
 			let pi = try TestPi()
 			defer { pi.close() }
 			try await running(pi) { model, window in
-				let view = NSHostingView(rootView: WebView(model.page))
+				let view = NSHostingView(rootView: PageWebView(webView: model.webView))
 				window.contentView = view
 				defer { window.contentView = nil }
 				try await loaded(model, pi)
@@ -1134,7 +1155,7 @@ extension OnScreen {
 				try await until("reloaded in place, covered") {
 					process(of: view).map { $0 != first } == true && model.state.page?.document == true
 						&& model.pageModel.machine.recovered
-						&& !model.page.isLoading
+						&& !model.webView.isLoading
 				}
 				#expect(model.state.trouble == nil, "\(model.state)")
 				try await holdingTheAppsHello(model, view)
@@ -1184,7 +1205,7 @@ extension OnScreen {
 			try await running(pi) { model, _ in
 				try await loaded(model, pi)
 				try await ready(model)
-				_ = try await model.page.callJavaScript(
+				_ = try await model.webView.callJavaScript(
 					"window.seen = []; addEventListener('pi-host', (e) => seen.push(e.detail))")
 				weak var released: NSWindow?
 				do {
@@ -1194,14 +1215,14 @@ extension OnScreen {
 				}
 				// Whatever the first attach sent came before the app's next `hello`: the list starts after it.
 				try await helloAnswered(model)
-				_ = try await model.page.callJavaScript("window.seen = []")
+				_ = try await model.webView.callJavaScript("window.seen = []")
 				try await until("the window released, never closed") { released == nil }
 				let replacement = testWindow()
 				model.attach(to: replacement)
 				defer { NotificationCenter.default.post(name: NSWindow.willCloseNotification, object: replacement) }
 				try await helloAnswered(model)
 				let kinds = try #require(
-					try await model.page.callJavaScript("return seen.map((m) => m.kind)") as? [String])
+					try await model.webView.callJavaScript("return seen.map((m) => m.kind)") as? [String])
 				#expect(kinds.first == "values", "\(kinds)")
 			}
 		}
@@ -1214,7 +1235,7 @@ extension OnScreen {
 			try await until("the app said hello") { asked(model).map { $0 != before } ?? false }
 			let hello = try #require(asked(model))
 			try await until("the app's hello came") {
-				try await model.page.callJavaScript(
+				try await model.webView.callJavaScript(
 					"return seen.some((m) => m.kind === 'hello' && m.sequence === \(hello))") as? Bool == true
 			}
 		}
@@ -1254,8 +1275,8 @@ extension OnScreen {
 				try await ready(model)
 				let href = link.href(pi: pi.origin, other: other.origin)
 				let target = link.target.map { "'\($0)'" } ?? "''"
-				_ = try await model.page.callJavaScript("location.href = '\(other.origin.absoluteString)/script'")
-				_ = try await model.page.callJavaScript(
+				_ = try await model.webView.callJavaScript("location.href = '\(other.origin.absoluteString)/script'")
+				_ = try await model.webView.callJavaScript(
 					"""
 					for (const href of ['x-another-app://open', '\(href)']) {
 						const link = Object.assign(document.createElement('a'), { href, target: \(target) });
@@ -1269,7 +1290,7 @@ extension OnScreen {
 				#expect(
 					asked(model).map { model.state == .shown(.init(origin: pi.origin, bridge: .asked($0))) } == true,
 					"the window stays")
-				#expect(model.page.url?.port == pi.port)
+				#expect(model.webView.url?.port == pi.port)
 			}
 		}
 
@@ -1298,7 +1319,7 @@ extension OnScreen {
 				held.model.pageModel.follow(watched: true)
 				let run = held.run()
 				do { try await body(held.model, window) } catch { failure = error }
-				held.model.page.stopLoading()
+				held.model.webView.stopLoading()
 				run.cancel()
 				await run.value
 				NotificationCenter.default.post(name: NSWindow.willCloseNotification, object: window)
@@ -1318,7 +1339,7 @@ extension OnScreen {
 		/// Waits until the Radius Pi's page at `path` loaded.
 		private func loaded(_ model: PiWindowModel, _ origin: StandInRadiusOrigin, at path: String) async throws {
 			try await until("the Pi's page loaded") {
-				!model.page.isLoading && model.page.url?.port == origin.port && model.page.url?.path() == path
+				!model.webView.isLoading && model.webView.url?.port == origin.port && model.webView.url?.path() == path
 					&& model.state.page?.document == true
 			}
 		}
@@ -1351,7 +1372,7 @@ extension OnScreen {
 				try await loaded(model, origin, at: "/")
 				try await ready(model)
 				origin.expire()
-				_ = try await model.page.callJavaScript("location.href = '/w/next?tab=2'")
+				_ = try await model.webView.callJavaScript("location.href = '/w/next?tab=2'")
 				// The origin sends the load to the gateway's `/pi/forward`: the window asks for a new grant (after its
 				// wait) and signs in again with the kept sign-in, then loads the route the forward named.
 				try await loaded(model, origin, at: "/w/next")
@@ -1373,7 +1394,7 @@ extension OnScreen {
 				// A renewal's step, as `keepUp` takes it after 6 hours.
 				origin.expire()
 				_ = try await connection.origin()
-				_ = try await model.page.callJavaScript("location.href = '/w/renewed'")
+				_ = try await model.webView.callJavaScript("location.href = '/w/renewed'")
 				try await loaded(model, origin, at: "/w/renewed")
 				#expect(origin.forwards.isEmpty && origin.grants.count == 2, "the renewed cookie let the page in")
 			}
@@ -1413,21 +1434,21 @@ extension OnScreen {
 			defer { pi.close() }
 			try await downloading { downloads, folder in
 				try await running(pi, downloads: downloads) { model, window in
-					window.contentView = NSHostingView(rootView: WebView(model.page))
+					window.contentView = NSHostingView(rootView: PageWebView(webView: model.webView))
 					try await loaded(model, pi)
 					try await ready(model)
 					let shown = model.state
 					// Links the page made and never put in its document, as Pi Roam's picture viewers and its keys'
 					// export do, each clicked once the one before was saved: a navigation asked for meanwhile replaces
 					// a download's that WebKit has not decided yet, as it replaces any navigation's.
-					_ = try await model.page.callJavaScript(
+					_ = try await model.webView.callJavaScript(
 						"""
 						Object.assign(document.createElement('a'), {
 							href: URL.createObjectURL(new Blob(['a picture'], { type: 'image/png' })), download: 'picture.png'
 						}).click();
 						""")
 					try await until("the picture saved") { finished(downloads).count == 1 }
-					_ = try await model.page.callJavaScript(
+					_ = try await model.webView.callJavaScript(
 						"""
 						Object.assign(document.createElement('a'), {
 							href: 'data:application/json,%7B%7D', download: 'pi-keys.json'
@@ -1438,17 +1459,17 @@ extension OnScreen {
 					#expect(
 						try String(contentsOf: folder.appending(path: "picture.png"), encoding: .utf8) == "a picture")
 					// Navigations to files the Pi answers: an attachment, then bytes WebKit cannot show.
-					_ = try await model.page.callJavaScript("location.href = '/attachment'")
+					_ = try await model.webView.callJavaScript("location.href = '/attachment'")
 					try await until("the attachment saved") { finished(downloads).count == 3 }
-					_ = try await model.page.callJavaScript("location.href = '/binary'")
+					_ = try await model.webView.callJavaScript("location.href = '/binary'")
 					try await until("the bytes saved") { finished(downloads).count == 4 }
 					#expect(finished(downloads).dropLast(2) == ["binary", "report.txt"])
 					#expect(
 						try String(contentsOf: folder.appending(path: "report.txt"), encoding: .utf8) == "the report")
 					#expect(model.state == shown, "the page stays")
-					#expect(model.page.url?.path() == "/")
+					#expect(model.webView.url?.path() == "/")
 					let view = try #require(window.contentView?.anyWebView)
-					#expect(view.navigationDelegate is Downloads.Taker, "the app's taker in front of WebPage's own")
+					#expect(view.navigationDelegate is PageNavigation, "the app's navigation delegate takes downloads")
 				}
 			}
 		}
@@ -1467,22 +1488,22 @@ extension OnScreen {
 					try await ready(model)
 					let shown = model.state
 					// The web view is in no window: the page's file is none, and the page stays.
-					_ = try await model.page.callJavaScript("location.href = '/attachment'")
+					_ = try await model.webView.callJavaScript("location.href = '/attachment'")
 					try await until("the Pi answered the file") {
-						pi.pages.contains("/attachment") && !model.page.isLoading
+						pi.pages.contains("/attachment") && !model.webView.isLoading
 					}
 					#expect(downloads.items.isEmpty)
-					#expect(model.state == shown && model.page.url?.path() == "/", "the page stays")
+					#expect(model.state == shown && model.webView.url?.path() == "/", "the page stays")
 					// A frame of another site clicks a link to its own file with `download`, then the page saves one.
-					window.contentView = NSHostingView(rootView: WebView(model.page))
-					_ = try await model.page.callJavaScript(
+					window.contentView = NSHostingView(rootView: PageWebView(webView: model.webView))
+					_ = try await model.webView.callJavaScript(
 						"""
 						const frame = document.createElement('iframe');
 						frame.src = '\(other.origin.absoluteString)/download-link';
 						document.body.append(frame);
 						""")
 					try await until("the frame's document loaded") { other.pages.contains("/download-link") }
-					_ = try await model.page.callJavaScript(
+					_ = try await model.webView.callJavaScript(
 						"""
 						Object.assign(document.createElement('a'), { href: 'data:text/plain,x', download: 'mine.txt' }).click();
 						""")

@@ -56,7 +56,9 @@ enum AppNotification: CaseIterable {
 @MainActor
 final class Observers<Owner: AnyObject> {
 	private weak var owner: Owner?
-	private var messageTokens: [NotificationCenter.ObservationToken] = []
+	#if compiler(>=6.4)
+		private var messageRemovers: [@MainActor () -> Void] = []
+	#endif
 	private var notificationTokens: [NSObjectProtocol] = []
 	private var observations: [NSKeyValueObservation] = []
 
@@ -107,8 +109,10 @@ final class Observers<Owner: AnyObject> {
 
 	/// Stops following every notification and key-value change.
 	func removeAll() {
-		for token in messageTokens { NotificationCenter.default.removeObserver(token) }
-		messageTokens = []
+		#if compiler(>=6.4)
+			for remove in messageRemovers { remove() }
+			messageRemovers = []
+		#endif
 		for token in notificationTokens { NotificationCenter.default.removeObserver(token) }
 		notificationTokens = []
 		for observation in observations { observation.invalidate() }
@@ -191,10 +195,10 @@ final class Observers<Owner: AnyObject> {
 			_ identifier: Identifier, of subject: Identifier.MessageType.Subject,
 			_ action: @escaping @MainActor (Owner) -> Void
 		) where Identifier.MessageType: NotificationCenter.MainActorMessage, Identifier.MessageType.Subject: AnyObject {
-			messageTokens.append(
-				NotificationCenter.default.addObserver(of: subject, for: identifier) { [weak self] _ in
-					if let owner = self?.owner { action(owner) }
-				})
+			let token = NotificationCenter.default.addObserver(of: subject, for: identifier) { [weak self] _ in
+				if let owner = self?.owner { action(owner) }
+			}
+			messageRemovers.append { NotificationCenter.default.removeObserver(token) }
 		}
 
 		/// Calls `action` with the owner for each message `identifier` names that any `subject` posts.
@@ -203,10 +207,10 @@ final class Observers<Owner: AnyObject> {
 			_ identifier: Identifier, of subject: Identifier.MessageType.Subject.Type,
 			_ action: @escaping @MainActor (Owner) -> Void
 		) where Identifier.MessageType: NotificationCenter.MainActorMessage {
-			messageTokens.append(
-				NotificationCenter.default.addObserver(of: subject, for: identifier) { [weak self] _ in
-					if let owner = self?.owner { action(owner) }
-				})
+			let token = NotificationCenter.default.addObserver(of: subject, for: identifier) { [weak self] _ in
+				if let owner = self?.owner { action(owner) }
+			}
+			messageRemovers.append { NotificationCenter.default.removeObserver(token) }
 		}
 	#endif
 }

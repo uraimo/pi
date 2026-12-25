@@ -19,7 +19,7 @@ let swiftSettings: [SwiftSetting] = [
 let package = Package(
 	name: "PiKit",
 	defaultLocalization: "en",
-	platforms: [.macOS("26.2")],
+	platforms: [.macOS(.v15)],
 	products: [
 		.library(name: "PiKit", targets: ["PiKit"])
 	],

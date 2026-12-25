@@ -22,8 +22,8 @@ final class HostBridge {
 	/// The page's messages, from the main frame on the Pi's origin only.
 	var onMessage: ((PageMessage) -> Void)?
 
-	/// The bridge on the content controller of `configuration`, before its page exists.
-	init(configuration: inout WebPage.Configuration) {
+	/// The bridge on the content controller of `configuration`, before its web view exists.
+	init(configuration: WKWebViewConfiguration) {
 		configuration.userContentController.add(receiver, contentWorld: .page, name: Self.handler)
 		receiver.receive = { [weak self] message in self?.received(message) }
 	}

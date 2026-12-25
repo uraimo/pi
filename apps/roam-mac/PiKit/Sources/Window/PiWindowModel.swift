@@ -18,8 +18,7 @@
 // there too (SideButtons.swift); View › Reload is `PageModel.reload`. Home (`goHome`) has the page show the Pi's root
 // through the bridge's `navigate`.
 //
-// The page's downloads go to the app's (Downloads.swift): the page's host finds its web view in the window as it takes
-// one (Downloads.swift).
+// The page's downloads go to the app's (Downloads.swift), handed off by `PageNavigation` (PageNavigation.swift).
 
 import AppKit
 import Observation
@@ -78,17 +77,14 @@ final class PiWindowModel {
 			outbox: host.bridge.outbox, origin: { [outbox = host.bridge.outbox] in outbox.origin },
 			isPage: { [store = host.store] in $0.configuration.websiteDataStore === store })
 		tracker.onChange = { [weak self] areas in self?.measured(areas) }
-		host.webView = { [weak self, store = host.store] in
-			self?.window?.contentView?.webView { $0.configuration.websiteDataStore === store }
-		}
 		pageModel.attach(self)
 		host.tell(pageModel)
 		self.localPi = localPi
 		localFollower = localPi?.follow { [weak self] state in self?.localPiChanged(state) }
 	}
 
-	/// The page in WebKit.
-	var page: WebPage { host.page }
+	/// The page's web view in WebKit.
+	var webView: WKWebView { host.webView }
 
 	/// The page's dialogs.
 	var dialogs: PageDialogs { host.dialogs }
@@ -229,24 +225,24 @@ final class PiWindowModel {
 	/// Finds where Back and Forward go now: at each change of the window's state, of the page's address, and of its
 	/// history entry.
 	///
-	/// WebKit's list is read as it is, but it observes nothing: `WebPage.backForwardList` tells no change, and makes
-	/// its items anew at each read (measured). A new document is a change of the window's state; a move the page makes
-	/// inside it changes its address (PageHost.swift), also one its bridge does not tell (Show anyway, a route too long
-	/// for it); a traversal, whose address may change before WebKit's list, and a move to an entry at the same address
-	/// (Back off a sheet) the page's `route` tells (the host bridge's capability), as it changed its history entry.
+	/// WebKit's list is read as it is, but it observes nothing: `WKBackForwardList` tells no change. A new document is
+	/// a change of the window's state; a move the page makes inside it changes its address (PageHost.swift), also one
+	/// its bridge does not tell (Show anyway, a route too long for it); a traversal, whose address may change before
+	/// WebKit's list, and a move to an entry at the same address (Back off a sheet) the page's `route` tells (the host
+	/// bridge's capability), as it changed its history entry.
 	private func followHistory() {
 		// `Steps` is Equatable: setting the same steps again tells no observer.
 		steps = Steps(back: item(.back)?.url, forward: item(.forward)?.url)
 	}
 
 	/// The item of WebKit's list Back or Forward (`direction`) goes to now, while the page is shown.
-	private func item(_ direction: PageHistory.Direction) -> WebPage.BackForwardList.Item? {
+	private func item(_ direction: PageHistory.Direction) -> WKBackForwardListItem? {
 		guard case .shown(let shown) = state else { return nil }
 		// Relative to the current item.
 		let item =
 			switch direction {
-			case .back: host.page.backForwardList[-1]
-			case .forward: host.page.backForwardList[1]
+			case .back: host.webView.backForwardList.item(at: -1)
+			case .forward: host.webView.backForwardList.item(at: 1)
 			}
 		return item.flatMap { PageRoute.isPage($0.url, of: shown.origin) ? $0 : nil }
 	}
@@ -263,29 +259,29 @@ final class PiWindowModel {
 	/// The person's Back or Forward (`direction`): the page goes to the item that way, if there is one.
 	func go(_ direction: PageHistory.Direction) {
 		guard let item = item(direction) else { return }
-		_ = host.page.load(item)
+		_ = host.webView.go(to: item)
 	}
 }
 
 extension PiWindowModel: PageView {
-	var address: URL? { host.page.backForwardList.currentItem?.url }
+	var address: URL? { host.webView.backForwardList.currentItem?.url }
 
-	var hasAddress: Bool { host.page.url != nil }
+	var hasAddress: Bool { host.webView.url != nil }
 
-	var isLoading: Bool { host.page.isLoading }
+	var isLoading: Bool { host.webView.isLoading }
 
 	var isMeasured: Bool { tracker.current != nil }
 
 	func load(_ request: URLRequest) {
-		_ = host.page.load(request)
+		_ = host.webView.load(request)
 	}
 
 	func reload() {
-		_ = host.page.reload()
+		_ = host.webView.reload()
 	}
 
-	func evaluate(_ script: String, arguments: sending [String: Any]) async throws -> Any? {
-		try await host.page.evaluate(script, arguments: arguments)
+	func evaluate(_ script: String, arguments: [String: Any]) async throws -> Any? {
+		try await host.webView.evaluate(script, arguments: arguments)
 	}
 
 	/// Has the page trust what `state` names (PageHost.swift); follows the cover, and, with a new state, where Back and

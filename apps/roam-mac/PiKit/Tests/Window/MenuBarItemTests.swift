@@ -280,7 +280,14 @@ extension OnScreen {
 
 		/// Clicks at `point` of `window`: the press and the release, each sent to the window.
 		private static func click(at point: CGPoint, in window: NSWindow) throws {
-			// Sent, not posted: a release posted to the app's queue ended the tests' process (measured).
+			// Sent, not posted: a release posted to the app's queue ended the tests' process (measured). On macOS 15,
+			// SwiftUI's switch is backed by `NSSwitch` (`NSControl`), whose `mouseDown:` blocks in a modal tracking
+			// loop waiting for a queued `leftMouseUp`; `performClick` activates it synchronously without touching the
+			// app's event queue.
+			if let control = window.contentView?.hitTest(point) as? NSControl {
+				control.performClick(nil)
+				return
+			}
 			func event(_ type: NSEvent.EventType) throws -> NSEvent {
 				try #require(
 					NSEvent.mouseEvent(

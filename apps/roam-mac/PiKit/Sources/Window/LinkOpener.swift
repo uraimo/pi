@@ -36,6 +36,7 @@
 
 import AppKit
 import OSLog
+import Observation
 
 /// The page a link names: its Pi and the route of the page.
 struct LinkedPage: Equatable {
@@ -123,10 +124,10 @@ final class LinkOpener {
 	/// The Pi's page the deep link `url` names, once the launch's steps ran (nothing acts before, a URL that is no deep
 	/// link neither) and the default Pi answered.
 	private func page(of url: URL) async throws(LinkFailure) -> LinkedPage {
-		for await launched in Observations({ self.directory.machine.phase != .waiting }) where launched { break }
+		await waitUntil { self.directory.machine.phase != .waiting }
 		let link = try DeepLink(url, scheme: scheme)
 		// The app's start runs: its end decides nothing, the socket's answer does (a Pi started in Terminal meanwhile).
-		for await starting in Observations({ self.defaultPi.state.isStarting }) where !starting { break }
+		await waitUntil { !self.defaultPi.state.isStarting }
 		switch try await lookUp(link) {
 		case .pi(let id):
 			// Radius listed it for the account just now: opened as named, This Mac's if the directory knows it so (else
@@ -138,6 +139,28 @@ final class LinkOpener {
 		case .notClaimed: throw .notClaimed
 		case .unreachable: throw .unreachable
 		case .signedOut: throw .signedOut
+		}
+	}
+
+	/// Waits until `condition` holds, following its `@Observable` reads through `withObservationTracking` (no timer).
+	private func waitUntil(_ condition: @MainActor () -> Bool) async {
+		while !Task.isCancelled {
+			var satisfied = false
+			let (stream, continuation) = AsyncStream.makeStream(of: Void.self)
+			withObservationTracking {
+				satisfied = condition()
+			} onChange: {
+				continuation.finish()
+			}
+			if satisfied {
+				continuation.finish()
+				return
+			}
+			await withTaskCancellationHandler {
+				for await _ in stream {}
+			} onCancel: {
+				continuation.finish()
+			}
 		}
 	}
 

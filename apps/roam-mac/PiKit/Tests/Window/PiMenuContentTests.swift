@@ -165,7 +165,9 @@ import Testing
 			#expect(item.image?.accessibilityDescription == said, "\(title)")
 			#expect(item.subtitle == nil, "\(title)")
 			// From macOS 27 AppKit hides a menu item's image unless the item asks for it.
-			if #available(macOS 27, *) { #expect(item.preferredImageVisibility == .visible, "\(title)") }
+			#if compiler(>=6.4)
+				if #available(macOS 27, *) { #expect(item.preferredImageVisibility == .visible, "\(title)") }
+			#endif
 		}
 	}
 

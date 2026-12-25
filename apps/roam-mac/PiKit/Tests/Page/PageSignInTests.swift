@@ -92,7 +92,7 @@ import WebKit
 		let pi = try RecordingServer(Self.roam { _ in Self.answer(#"{"token":"signed-in","open":"/"}"#) })
 		defer { pi.close() }
 		let page = try await Self.signInDocument(of: pi)
-		for try await _ in page.load(Self.origin(pi).appending(path: "other")) {}
+		try await page.loadAndWait(Self.origin(pi).appending(path: "other"))
 		_ = try await page.callJavaScript("localStorage.setItem('pi.sign-in', 'kept-token')")
 		let asked = pi.requests.count
 		#expect(await PageSignIn.checkKept(on: Self.origin(pi), in: page) == .failed)
@@ -184,16 +184,16 @@ import WebKit
 	}
 
 	/// A page of its own (a store that keeps nothing) on `/_pi-roam/signed-in` of `pi`.
-	private static func signInDocument(of pi: RecordingServer) async throws -> WebPage {
-		var configuration = WebPage.Configuration()
+	private static func signInDocument(of pi: RecordingServer) async throws -> WKWebView {
+		let configuration = WKWebViewConfiguration()
 		configuration.websiteDataStore = .nonPersistent()
-		let page = WebPage(configuration: configuration)
-		for try await _ in page.load(origin(pi).appending(path: TestPi.signedIn)) {}
+		let page = WKWebView(frame: .zero, configuration: configuration)
+		try await page.loadAndWait(origin(pi).appending(path: TestPi.signedIn))
 		return page
 	}
 
 	/// The sign-in kept in the document of `page`, as Pi Roam's page reads it.
-	private static func kept(in page: WebPage) async throws -> String? {
+	private static func kept(in page: WKWebView) async throws -> String? {
 		try await page.callJavaScript("return localStorage.getItem('pi.sign-in')") as? String
 	}
 

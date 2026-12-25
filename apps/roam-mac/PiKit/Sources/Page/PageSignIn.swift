@@ -52,14 +52,16 @@ enum Keeping: Equatable {
 }
 
 /// The sign-in's steps, each a script run in the document of `/_pi-roam/signed-in` a page shows.
+@MainActor
 enum PageSignIn {
 	/// Runs a script in the page's document: WebKit's page (PageHost.swift), or a stand-in.
+	@MainActor
 	protocol Evaluator {
 		/// Runs `script` as the body of an async function with `arguments` as its parameters, in the page's main frame
 		/// and world: what it returned.
 		///
 		/// - Throws: The script threw, or its document went away under it.
-		func evaluate(_ script: String, arguments: sending [String: Any]) async throws -> Any?
+		func evaluate(_ script: String, arguments: [String: Any]) async throws -> Any?
 	}
 
 	/// Where Pi Roam's page reads its sign-in token: the origin's local storage under this key (Pi Roam's

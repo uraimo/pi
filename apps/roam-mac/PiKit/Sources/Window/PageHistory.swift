@@ -24,6 +24,7 @@
 //   they are. All three act on the window in front, which tells the menu bar its page (`windowPage`, PiWindow.swift).
 // - The mouse's side buttons over the window (SideButtons.swift): the fourth Back, the fifth Forward.
 
+import DeveloperToolsSupport
 import SwiftUI
 
 // MARK: - Where they go
@@ -73,7 +74,9 @@ struct HomeControl: View {
 		Button {
 			windowPage.model?.goHome()
 		} label: {
-			Label(LocalizedStringResource("Home", bundle: #bundle), image: .piLogo)
+			Label(
+				LocalizedStringResource("Home", bundle: #bundle),
+				image: ImageResource(name: "pi.logo", bundle: .module))
 		}
 		.disabled(windowPage.model?.canGoHome != true)
 		.toolbarControl(.home)

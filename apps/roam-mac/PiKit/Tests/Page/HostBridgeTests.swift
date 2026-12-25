@@ -34,17 +34,16 @@ import WebKit
 			"https://bücher.example",
 		]
 		for spelling in spellings {
-			var configuration = WebPage.Configuration()
+			let configuration = WKWebViewConfiguration()
 			configuration.websiteDataStore = .nonPersistent()
-			let bridge = HostBridge(configuration: &configuration)
-			let page = WebPage(configuration: configuration)
+			let bridge = HostBridge(configuration: configuration)
+			let page = WKWebView(frame: .zero, configuration: configuration)
 			let origin = try #require(URL(string: spelling))
 			bridge.outbox.page = page
 			bridge.outbox.origin = Origin(origin)
 			var heard: PageMessage?
 			bridge.onMessage = { heard = $0 }
-			for try await _ in page.load(simulatedRequest: URLRequest(url: origin), responseHTML: "<title>Pi</title>") {
-			}
+			try await page.loadSimulatedAndWait(URLRequest(url: origin), responseHTML: "<title>Pi</title>")
 			_ = try await page.callJavaScript(
 				"""
 				window.answered = false;
@@ -65,10 +64,10 @@ import WebKit
 	{
 		let url = try #require(URL(string: "http://127.0.0.1:8789"))
 		let origin = try #require(Origin(url))
-		var configuration = WebPage.Configuration()
+		let configuration = WKWebViewConfiguration()
 		configuration.websiteDataStore = .nonPersistent()
-		let page = WebPage(configuration: configuration)
-		for try await _ in page.load(simulatedRequest: URLRequest(url: url), responseHTML: "<title>Pi</title>") {}
+		let page = WKWebView(frame: .zero, configuration: configuration)
+		try await page.loadSimulatedAndWait(URLRequest(url: url), responseHTML: "<title>Pi</title>")
 		_ = try await page.callJavaScript("window.seen = []; addEventListener('pi-host', (e) => seen.push(e.detail))")
 		let seen = { try await page.callJavaScript("return seen") as? [NSDictionary] }
 		let message = HostMessage.pointer(ask: 7, at: CGPoint(x: 10.5, y: 8))

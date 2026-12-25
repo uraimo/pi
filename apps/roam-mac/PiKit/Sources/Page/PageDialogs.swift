@@ -11,7 +11,7 @@ import AppKit
 import WebKit
 
 @MainActor
-final class PageDialogs: WebPage.DialogPresenting {
+final class PageDialogs: NSObject, WKUIDelegate {
 	/// The window the current document's dialogs come to: none while no document of the signed-in Pi is current (the
 	/// window model's; a dialog asked for then is answered with cancel).
 	///
@@ -32,44 +32,47 @@ final class PageDialogs: WebPage.DialogPresenting {
 	/// script, which may show a dialog meanwhile (Astra, review round 24).
 	private var open: [(sheet: NSWindow, parent: NSWindow)] = []
 
-	func handleJavaScriptAlert(message: String, initiatedBy frame: WebPage.FrameInfo) async {
+	func webView(
+		_ webView: WKWebView, runJavaScriptAlertPanelWithMessage message: String, initiatedByFrame frame: WKFrameInfo
+	) async {
 		_ = await sheet(alert(message, from: frame, buttons: [String(localized: "OK", bundle: .module)]))
 	}
 
-	func handleJavaScriptConfirm(message: String, initiatedBy frame: WebPage.FrameInfo) async
-		-> WebPage.JavaScriptConfirmResult
-	{
+	func webView(
+		_ webView: WKWebView, runJavaScriptConfirmPanelWithMessage message: String, initiatedByFrame frame: WKFrameInfo
+	) async -> Bool {
 		let buttons = [String(localized: "OK", bundle: .module), String(localized: "Cancel", bundle: .module)]
-		return await sheet(alert(message, from: frame, buttons: buttons)) == .alertFirstButtonReturn ? .ok : .cancel
+		return await sheet(alert(message, from: frame, buttons: buttons)) == .alertFirstButtonReturn
 	}
 
-	func handleJavaScriptPrompt(message: String, defaultText: String?, initiatedBy frame: WebPage.FrameInfo) async
-		-> WebPage.JavaScriptPromptResult
-	{
+	func webView(
+		_ webView: WKWebView, runJavaScriptTextInputPanelWithPrompt prompt: String, defaultText: String?,
+		initiatedByFrame frame: WKFrameInfo
+	) async -> String? {
 		let buttons = [String(localized: "OK", bundle: .module), String(localized: "Cancel", bundle: .module)]
-		let prompt = alert(message, from: frame, buttons: buttons)
+		let dialog = alert(prompt, from: frame, buttons: buttons)
 		let field = NSTextField(string: defaultText ?? "")
 		field.frame = NSRect(x: 0, y: 0, width: 260, height: 22)
-		prompt.accessoryView = field
-		prompt.window.initialFirstResponder = field
-		return await sheet(prompt) == .alertFirstButtonReturn ? .ok(field.stringValue) : .cancel
+		dialog.accessoryView = field
+		dialog.window.initialFirstResponder = field
+		return await sheet(dialog) == .alertFirstButtonReturn ? field.stringValue : nil
 	}
 
-	func handleFileInputPrompt(parameters: WKOpenPanelParameters, initiatedBy frame: WebPage.FrameInfo) async
-		-> WebPage.FileInputPromptResult
-	{
-		guard let window else { return .cancel }
+	func webView(
+		_ webView: WKWebView, runOpenPanelWith parameters: WKOpenPanelParameters, initiatedByFrame frame: WKFrameInfo
+	) async -> [URL]? {
+		guard let window else { return nil }
 		let panel = NSOpenPanel()
 		panel.allowsMultipleSelection = parameters.allowsMultipleSelection
 		panel.canChooseDirectories = parameters.allowsDirectories
 		panel.canChooseFiles = true
 		let response = await opened(panel, on: window) { await panel.beginSheetModal(for: window) }
-		return response == .OK ? .selected(panel.urls) : .cancel
+		return response == .OK ? panel.urls : nil
 	}
 
 	/// A dialog of `frame` saying `message`, with `buttons`: under a heading naming the site when the frame is
 	/// embedded from another one.
-	private func alert(_ message: String, from frame: WebPage.FrameInfo, buttons: [String]) -> NSAlert {
+	private func alert(_ message: String, from frame: WKFrameInfo, buttons: [String]) -> NSAlert {
 		let alert = NSAlert()
 		if let heading = Self.heading(
 			isMainFrame: frame.isMainFrame, origin: Origin(frame.securityOrigin), pi: piOrigin)

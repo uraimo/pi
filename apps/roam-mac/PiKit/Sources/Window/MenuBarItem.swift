@@ -42,6 +42,7 @@
 // the background, Background.swift).
 
 import AppKit
+import DeveloperToolsSupport
 import Observation
 import SwiftUI
 
@@ -93,7 +94,14 @@ final class MenuBarItem: NSObject, NSMenuDelegate {
 		super.init()
 		statusItem.autosaveName = "Pi"
 		statusItem.behavior = .removalAllowed
-		let logo = NSImage(resource: .piLogo)
+		// SwiftPM 6.2 CLI builds (`swift test` on Xcode 26) do not compile `.xcassets` into `Assets.car`, where
+		// `NSImage(resource:)` traps; Xcode builds and Xcode 27 SwiftPM produce `Assets.car`.
+		let logo =
+			if Bundle.module.url(forResource: "Assets", withExtension: "car") != nil {
+				NSImage(resource: ImageResource(name: "pi.logo", bundle: .module))
+			} else {
+				NSImage()
+			}
 		logo.isTemplate = true
 		statusItem.button?.image = logo
 		statusItem.button?.setAccessibilityLabel(AppName.display)

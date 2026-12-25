@@ -1,4 +1,4 @@
-// The window's page of one Pi: the page fills all of the window, in SwiftUI's `WebView`, under the window's transparent
+// The window's page of one Pi: the page fills all of the window, in `WKWebView`, under the window's transparent
 // bar (PiWindow.swift, which holds the bar, the Pi switcher and the window's Pi, and makes a new page for each Pi the
 // window switches to), whose window buttons float over the page (the page learns where through the safe areas). In full
 // screen the bar stays, as a browser's toolbar does (as Safari's); macOS reveals its window buttons in place while the
@@ -60,10 +60,7 @@ struct PiPage: View {
 	var body: some View {
 		ZStack {
 			if let model {
-				WebView(model.page)
-					// No trackpad swipe through the history: Back and Forward are the bar's and the History menu's.
-					.webViewBackForwardNavigationGestures(.disabled)
-					.webViewMagnificationGestures(.disabled)
+				PageWebView(webView: model.webView)
 					// A covered page is no accessibility target either (Astra, review round 19).
 					.accessibilityHidden(!model.state.isShown)
 					.background(WindowAccessor(model: model))
@@ -100,6 +97,17 @@ struct PiPage: View {
 		}
 		.frame(minWidth: 480, minHeight: 360)
 	}
+}
+
+/// Hosts the page's `WKWebView` inside SwiftUI.
+struct PageWebView: NSViewRepresentable {
+	let webView: WKWebView
+
+	func makeNSView(context: Context) -> WKWebView {
+		webView
+	}
+
+	func updateNSView(_ view: WKWebView, context: Context) {}
 }
 
 /// Hands the hosting window to the model once the web view is in it.

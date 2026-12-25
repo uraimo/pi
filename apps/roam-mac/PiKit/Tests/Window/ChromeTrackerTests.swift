@@ -210,7 +210,11 @@ extension OnScreen {
 						ToolbarItem(placement: .navigation) {
 							PiSwitcher(value: .constant(PiWindow.Value(pi: .local(name: "dev"))))
 						}
-						ToolbarSpacer(.flexible)
+						if #available(macOS 26.0, *) {
+							ToolbarSpacer(.flexible)
+						} else {
+							ToolbarItem(placement: .automatic) { Spacer() }
+						}
 					}
 					.toolbar(removing: .title)
 					.environment(directory))

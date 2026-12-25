@@ -36,7 +36,9 @@ final class RuntimeCopies {
 	/// The payload the bundle carries (`Contents/Resources/runtime/` with its `MANIFEST`), if any: a Release build
 	/// carries one, a Debug build none.
 	static func payload(in bundle: Bundle) -> URL? {
-		let runtime = bundle.resourceURL?.appending(path: "runtime", directoryHint: .isDirectory)
+		// On macOS 15, `Bundle.resourceURL` is relative (`Contents/Resources/` relative to the bundle URL), where
+		// `URL.path(percentEncoded: false)` omits the base path unless standardized first.
+		let runtime = bundle.resourceURL?.standardizedFileURL.appending(path: "runtime", directoryHint: .isDirectory)
 		return runtime.flatMap {
 			FileManager.default.fileExists(atPath: $0.appending(path: "MANIFEST").path(percentEncoded: false))
 				? $0 : nil

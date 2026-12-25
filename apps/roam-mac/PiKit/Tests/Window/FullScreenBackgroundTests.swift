@@ -23,7 +23,8 @@ import Testing
 		return viewClass.init(frame: CGRect(x: 0, y: 0, width: 400, height: 32))
 	}
 
-	@Test func theBackgroundIsHiddenAlsoWhenAppKitShowsItAgainOrReplacesIt() throws {
+	@Test(.enabled(if: NSClassFromString("NSTitlebarBackgroundView") != nil))
+	func theBackgroundIsHiddenAlsoWhenAppKitShowsItAgainOrReplacesIt() throws {
 		let (window, background) = try bar()
 		FullScreenBackground.hide(in: window)
 		#expect(background.isHidden)

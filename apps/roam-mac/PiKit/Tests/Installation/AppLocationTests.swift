@@ -199,24 +199,21 @@ import Testing
 	}
 
 	@Test func `A file of the copy that keeps its quarantine stops the move and is named`() async throws {
-		// An immutable file keeps its attributes, and `ditto` copies its flag: the copy's file keeps its quarantine.
-		defer {
-			let walk = FileManager.default.enumerator(atPath: fixture.folder.path(percentEncoded: false))
-			while let path = walk?.nextObject() as? String {
-				lchflags(fixture.folder.appending(path: path).path(percentEncoded: false), 0)
-			}
-		}
+		// An ACL denying `writeextattr` keeps its quarantine across `ditto` on both macOS 15 and newer macOS (where
+		// `UF_IMMUTABLE` causes macOS 15's `ditto` to fail during the copy itself).
 		let locked = fixture.app.appending(path: "Contents/locked")
 		try Data("locked".utf8).write(to: locked)
 		try #require(quarantine(locked.path(percentEncoded: false)))
-		try #require(chflags(locked.path(percentEncoded: false), UInt32(UF_IMMUTABLE)) == 0)
+		let denied = try await ChildProcess.run(
+			URL(filePath: "/bin/chmod"),
+			["+a", "everyone deny writeextattr", locked.path(percentEncoded: false)], deadline: .seconds(30))
+		try #require(denied.end == .exited(0), "the ACL set: \(denied.lastErrorLine ?? "")")
 		let error = try await #require(throws: AppMoveError.self) { try await fixture.move() }
 		guard case .quarantineKept(let line) = error else {
 			Issue.record("the move failed otherwise than by the quarantine: \(error)")
 			return
 		}
-		#expect(line.hasSuffix("/Contents/locked: Operation not permitted"), "the file and why: \(line)")
-		// The staging copy stays beside it: the immutable file stops its removal too.
+		#expect(line.hasSuffix("/Contents/locked: Permission denied"), "the file and why: \(line)")
 		#expect(!fixture.destinationNames.contains(fixture.name), "nothing under the app's name")
 	}
 
@@ -243,9 +240,10 @@ import Testing
 		var hidden = URLResourceValues()
 		hidden.hasHiddenExtension = true
 		try other.setResourceValues(hidden)
+		let shown = UserDefaults.standard.bool(forKey: "AppleShowAllExtensions") ? "Pi Roam.app" : "Pi Roam"
 		#expect(
 			AppMoveError.otherApp(other, bundleID: "com.earendil.pi").localizedDescription
-				== "Another app named “Pi Roam” is already in Applications. Move it to the Trash or rename it, then open \(AppName.display) again."
+				== "Another app named “\(shown)” is already in Applications. Move it to the Trash or rename it, then open \(AppName.display) again."
 		)
 	}
 }
@@ -257,11 +255,17 @@ import Testing
 	@Test func anAppOnAMountedDiskImageIsOnAReadOnlyVolumeTheDiskImageToEject() async throws {
 		let fixture = try AppLocationTests.Fixture()
 		let volume = DiskImage(in: fixture.folder, of: fixture.app.deletingLastPathComponent())
-		defer { await volume.detach(then: fixture.done) }
-		try await volume.attach()
-		let mounted = volume.mount.appending(path: fixture.name, directoryHint: .isDirectory)
-		#expect(AppLocation.isReadOnly(mounted))
-		#expect(AppLocation.diskImage(of: mounted)?.standardizedFileURL.path == volume.mount.standardizedFileURL.path)
+		do {
+			try await volume.attach()
+			let mounted = volume.mount.appending(path: fixture.name, directoryHint: .isDirectory)
+			#expect(AppLocation.isReadOnly(mounted))
+			#expect(
+				AppLocation.diskImage(of: mounted)?.standardizedFileURL.path == volume.mount.standardizedFileURL.path)
+		} catch {
+			await volume.detach(then: fixture.done)
+			throw error
+		}
+		await volume.detach(then: fixture.done)
 	}
 
 	@Test func `A translocated app is on a read-only volume that is no disk image to eject`() async throws {
@@ -270,10 +274,15 @@ import Testing
 		let translocation = fixture.folder.appending(path: "AppTranslocation", directoryHint: .isDirectory)
 		try FileManager.default.createDirectory(at: translocation, withIntermediateDirectories: true)
 		let volume = DiskImage(in: translocation, of: fixture.app.deletingLastPathComponent())
-		defer { await volume.detach(then: fixture.done) }
-		try await volume.attach()
-		let mounted = volume.mount.appending(path: fixture.name, directoryHint: .isDirectory)
-		try #require(AppLocation.isReadOnly(mounted))
-		#expect(AppLocation.diskImage(of: mounted) == nil)
+		do {
+			try await volume.attach()
+			let mounted = volume.mount.appending(path: fixture.name, directoryHint: .isDirectory)
+			try #require(AppLocation.isReadOnly(mounted))
+			#expect(AppLocation.diskImage(of: mounted) == nil)
+		} catch {
+			await volume.detach(then: fixture.done)
+			throw error
+		}
+		await volume.detach(then: fixture.done)
 	}
 }
